@@ -1246,6 +1246,8 @@ module cv32e40p_id_stage
 
       // regfile port 2
       .regfile_alu_we_fw_i(regfile_alu_we_fw_i),
+      .regfile_alu_we_ex_i(regfile_alu_we_ex_o),
+      .mult_en_ex_i        (mult_en_ex_o),
 
       // Forwarding detection signals
       .reg_d_ex_is_reg_a_i (reg_d_ex_is_reg_a_id),

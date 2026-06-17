@@ -166,7 +166,9 @@ module cv32e40p_controller import cv32e40p_pkg::*;
   input  logic        regfile_we_ex_i,            // FW: write enable from  EX stage
   input  logic [5:0]  regfile_waddr_ex_i,         // FW: write address from EX stage
   input  logic        regfile_we_wb_i,            // FW: write enable from  WB stage
-  input  logic        regfile_alu_we_fw_i,        // FW: ALU/MUL write enable from  EX stage
+  input  logic        regfile_alu_we_fw_i,        // FW: ALU write enable from  EX stage
+  input  logic        regfile_alu_we_ex_i,        // ALU/MUL write enable for instruction currently in EX
+  input  logic        mult_en_ex_i,               // multiplier instruction currently in EX
 
   // forwarding signals
   output logic [1:0]  operand_a_fw_mux_sel_o,     // regfile ra data selector form ID stage
@@ -1361,6 +1363,17 @@ endgenerate
       load_stall_o    = 1'b1;
     end
 
+    // Stall one cycle for consumers of a MUL result. MUL results are registered
+    // into the EX/WB stage and are only available for forwarding from WB.
+    if ((mult_en_ex_i == 1'b1) && (regfile_alu_we_ex_i == 1'b1) &&
+        ((reg_d_alu_is_reg_a_i == 1'b1) ||
+         (reg_d_alu_is_reg_b_i == 1'b1) ||
+         (reg_d_alu_is_reg_c_i == 1'b1)))
+    begin
+      deassert_we_o   = 1'b1;
+      load_stall_o    = 1'b1;
+    end
+
     // Stall because of jr path
     // - always stall if a result is to be forwarded to the PC
     // we don't care about in which state the ctrl_fsm is as we deassert_we
@@ -1369,6 +1382,7 @@ endgenerate
         (((regfile_we_wb_i == 1'b1) && (reg_d_wb_is_reg_a_i == 1'b1)) ||
          ((regfile_we_ex_i == 1'b1) && (reg_d_ex_is_reg_a_i == 1'b1)) ||
          ((regfile_alu_we_fw_i == 1'b1) && (reg_d_alu_is_reg_a_i == 1'b1)) ||
+         ((mult_en_ex_i == 1'b1) && (regfile_alu_we_ex_i == 1'b1) && (reg_d_alu_is_reg_a_i == 1'b1)) ||
          (FPU && (apu_read_dep_for_jalr_i == 1'b1))
         )
        )
