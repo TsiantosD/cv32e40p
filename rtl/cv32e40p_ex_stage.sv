@@ -171,6 +171,12 @@ module cv32e40p_ex_stage
   logic                        regfile_we_lsu;
   logic [                 5:0] regfile_waddr_lsu;
 
+  logic                        regfile_we_alu_wb;
+  logic [                 5:0] regfile_waddr_alu_wb;
+  logic [                31:0] regfile_wdata_alu_wb;
+
+  logic                        alu_result_to_wb;
+
   logic                        wb_contention;
   logic                        wb_contention_lsu;
 
@@ -193,6 +199,11 @@ module cv32e40p_ex_stage
   logic [                31:0] apu_result_q;
   logic [APU_NUSFLAGS_CPU-1:0] apu_flags_q;
 
+  // ALU results are intentionally not driven on the direct EX->ID forwarding
+  // path in this variant.  They are registered into the EX/WB stage below and
+  // then forwarded/written through the WB path one cycle later.
+  assign alu_result_to_wb = alu_en_i & regfile_alu_we_i & ~apu_en_i & ~mult_en_i & ~csr_access_i;
+
   // ALU write port mux
   always_comb begin
     regfile_alu_wdata_fw_o    = '0;
@@ -212,12 +223,14 @@ module cv32e40p_ex_stage
         wb_contention = 1'b1;
       end
     end else begin
-      regfile_alu_we_fw_o = regfile_alu_we_i & ~apu_en_i;
-      regfile_alu_we_fw_power_o = (COREV_PULP == 0) ? regfile_alu_we_i & ~apu_en_i : 
+      // MUL and CSR results keep the original direct EX->ID forwarding path.
+      // ALU results are removed from this path and appear on the WB path after
+      // the EX/WB register instead.
+      regfile_alu_we_fw_o = regfile_alu_we_i & ~apu_en_i & ~alu_result_to_wb;
+      regfile_alu_we_fw_power_o = (COREV_PULP == 0) ? regfile_alu_we_i & ~apu_en_i & ~alu_result_to_wb :
                                                      regfile_alu_we_i & ~apu_en_i &
-                                                     mult_ready & alu_ready & lsu_ready_ex_i;
+                                                     ~alu_result_to_wb & mult_ready & alu_ready & lsu_ready_ex_i;
       regfile_alu_waddr_fw_o = regfile_alu_waddr_i;
-      if (alu_en_i) regfile_alu_wdata_fw_o = alu_result;
       if (mult_en_i) regfile_alu_wdata_fw_o = mult_result;
       if (csr_access_i) regfile_alu_wdata_fw_o = csr_rdata_i;
     end
@@ -243,6 +256,11 @@ module cv32e40p_ex_stage
       regfile_we_wb_power_o = 1'b1;
       regfile_waddr_wb_o    = apu_waddr;
       regfile_wdata_wb_o    = apu_result;
+    end else if (regfile_we_alu_wb) begin
+      regfile_we_wb_o       = 1'b1;
+      regfile_we_wb_power_o = 1'b1;
+      regfile_waddr_wb_o    = regfile_waddr_alu_wb;
+      regfile_wdata_wb_o    = regfile_wdata_alu_wb;
     end
   end
 
@@ -451,19 +469,28 @@ module cv32e40p_ex_stage
   ///////////////////////////////////////
   always_ff @(posedge clk, negedge rst_n) begin : EX_WB_Pipeline_Register
     if (~rst_n) begin
-      regfile_waddr_lsu <= '0;
-      regfile_we_lsu    <= 1'b0;
+      regfile_waddr_lsu    <= '0;
+      regfile_we_lsu       <= 1'b0;
+      regfile_waddr_alu_wb <= '0;
+      regfile_wdata_alu_wb <= '0;
+      regfile_we_alu_wb    <= 1'b0;
     end else begin
       if (ex_valid_o) // wb_ready_i is implied
       begin
-        regfile_we_lsu <= regfile_we_i & ~lsu_err_i;
+        regfile_we_lsu    <= regfile_we_i & ~lsu_err_i;
+        regfile_we_alu_wb <= alu_result_to_wb;
         if (regfile_we_i & ~lsu_err_i) begin
           regfile_waddr_lsu <= regfile_waddr_i;
+        end
+        if (alu_result_to_wb) begin
+          regfile_waddr_alu_wb <= regfile_alu_waddr_i;
+          regfile_wdata_alu_wb <= alu_result;
         end
       end else if (wb_ready_i) begin
         // we are ready for a new instruction, but there is none available,
         // so we just flush the current one out of the pipe
-        regfile_we_lsu <= 1'b0;
+        regfile_we_lsu    <= 1'b0;
+        regfile_we_alu_wb <= 1'b0;
       end
     end
   end
